@@ -1,239 +1,69 @@
-# Safety-Gated Flight Anomaly Detection System
+# Aeronet Flight Anomaly Room
 
-**Real-time machine learning-powered anomaly detection for aircraft telemetry with integrated safety validation.**
+A deterministic flight-telemetry monitoring product with an aviation control-room interface. The application generates bounded synthetic telemetry, computes a transparent composite anomaly score, applies a rule-based safety gate, and exposes the full stream through a Vercel-compatible JSON function.
 
-## Overview
+## Product Features
 
-This system provides intelligent, real-time detection of anomalies in flight telemetry data from aircraft. By combining multiple machine learning models with deterministic safety gates, it enables aviation authorities to identify potential issues early, prioritize maintenance, and respond faster to flight incidents.
+- Continuous altitude, airspeed, vertical speed, twin-engine, pitch, roll, and yaw-rate visualization.
+- Composite anomaly gauge with normal, caution, and critical states.
+- Safety-gate actions for engine asymmetry, attitude instability, recovery checks, inspection, and continued monitoring.
+- Operator-triggered anomaly injection for demonstrations and failure-path rehearsal.
+- Pause, reset, JSON export, Escape-to-pause, visible keyboard focus, reduced-motion support, and minimum-height controls.
+- Explicit API, network, and malformed-response errors instead of silently freezing the dashboard.
 
-The system processes telemetry from NASA DASHlink archives, applying an ensemble of three complementary ML models (PCA Reconstruction, OneClassSVM, and Deep Neural Networks) to detect both known and novel anomaly patterns. A safety-gate validator then ensures that any recommended actions remain within operational constraints.
-
-## Key Features
-
-✈️ **Real-Time Anomaly Detection** – Processes incoming flight telemetry streams instantly using edge ML  
-🔒 **Safety-First Design** – Deterministic safety gates validate all ML predictions before actionable recommendations  
-🤖 **Ensemble ML** – Three complementary models detect systematic, novelty-based, and complex pattern anomalies  
-📊 **NASA DASHlink Integration** – Access to comprehensive historical flight data for training and validation  
-🖥️ **Live Dashboard** – WebSocket-based visualization of real-time telemetry and anomaly alerts  
-⚡ **Scalable Architecture** – Distributed data ingestion and parallel model processing for high throughput  
-
-## System Architecture
+## Architecture
 
 ```
-┌─────────────────────┐
-│ NASA DASHlink Data  │
-│  (Telemetry Input)  │
-└──────────┬──────────┘
-           │
-      ┌────▼────┐
-      │ FastAPI │
-      │  Server │
-      └────┬────┘
-           │
-     ┌─────┴─────────────────┐
-     │                       │
- ┌───▼───┐  ┌────▼───┐  ┌──▼────┐
- │  PCA  │  │OneClass│ │ MLP NN │
- │Reconst│  │  SVM   │ │        │
- └───┬───┘  └────┬───┘  └──┬────┘
-     │           │        │
-     └─────┬─────┴────┬───┘
-           │ Ensemble │
-        ┌──▼──────────▼─┐
-        │ Safety Gate   │
-        │  Validator    │
-        └──┬────────────┘
-           │
-      ┌────▼─────────┐
-      │  Dashboard   │
-      │  (WebSocket) │
-      └──────────────┘
+Deterministic simulator (seeded random walk + physical bounds)
+        |
+GET /api/telemetry?stream=<id>
+        |
+Range validation -> feature deviations -> tanh composite score
+        |
+Severity classification -> safety gate -> browser trace
 ```
 
-## Machine Learning Models
+The Python core is intentionally deterministic and dependency-free. `backend/core/telemetry.py` produces reproducible samples. `backend/core/anomaly.py` validates physical limits and explains every alert. `api/telemetry.py` adapts the same core to serverless deployment.
 
-### 1. **PCA Reconstruction**
-Unsupervised baseline anomaly detection. Identifies systematic deviations from normal flight patterns by computing reconstruction error. Provides mathematically stable baseline detection for global anomalies.
+## API Contract
 
-**Key Metrics:** Precision and Recall calculated from TP, FP, FN rates
+```text
+GET /api/telemetry?stream=flight-001
+POST /api/telemetry?stream=flight-001
+```
 
-### 2. **OneClassSVM**
-Novelty detection in high-dimensional feature space. Learns the boundary of normal operations and flags points outside this envelope. Excels at detecting novel parameter combinations not seen in training.
+A successful response contains numeric telemetry fields plus:
 
-**Key Technique:** Support Vector boundary with RBF kernel for non-linear separation
+```json
+{
+  "ok": true,
+  "analysis": {"anomaly_score": 0.82,"is_anomaly": true,"severity": "critical","reasons": ["Engine 2 low"]},
+  "safety_gate": {"decision": "ALERT","actions": ["DECLARE_ENGINE_ASYMMETRY"],"confidence": 0.93}
+}
+```
 
-### 3. **Multi-Layer Perceptron (MLP)**
-Deep neural network for supervised pattern recognition. Captures complex non-linear relationships between 12 engineered flight features. Achieves **99.05% accuracy** on validation data.
+The client treats non-2xx responses or `"ok": false` as degraded states and pauses rather than displaying invalid data.
 
-**Architecture:** Input → 128 neurons → 64 neurons → 32 neurons → Binary output (sigmoid)
+## Validation
 
-### 4. **Safety Gate Validator**
-Deterministic rule-based system that applies operational constraints before actionable recommendations:
-- Minimum altitude thresholds
-- Operational envelope constraints
-- Risk zone definitions
-
-## Getting Started
-
-### Prerequisites
-
-- Python 3.8+
-- Node.js 16+ (for frontend)
-- pip / npm
-
-### Backend Setup
+From the repository root:
 
 ```bash
-cd backend
-
-# Install dependencies
-pip install -r requirements.txt
-
-# Run the API server
-python main.py
+PYTHONPATH=.:.runtime python3 -m pytest -q tests
+npm test
+npm start
 ```
 
-The FastAPI server starts at `http://localhost:8000`
+The test suite covers seeded determinism, physical bounds, missing fields, non-finite values, out-of-range values, normal-state safety decisions, complete analysis payloads, explicit function configuration, and the UI control contract.
 
-**Available Endpoints:**
-- `GET /api/telemetry` – Stream current flight telemetry with ML analysis and safety gate evaluation
-- API documentation: `http://localhost:8000/docs`
+## Production Deployment
 
-### Frontend Setup
+Vercel hosts `index.html`, static assets, and both explicitly declared `/api/*.py` functions because the runtime path uses only the Python standard library. The repository retains Dockerfiles for containerized backend workflows. Production integration with trained NASA DASHlink models would require model storage, preprocessing, persistent telemetry transport, CORS policy, and authentication. The linked project is named `flight-anomaly-detection`.
+
+After the deployment quota resets, build and deploy with one command from this repository root:
 
 ```bash
-cd ../src
-
-# Install dependencies
-npm install
-
-# Start development server
-npm run dev
+vercel build --yes && vercel deploy --prebuilt --prod --yes
 ```
 
-Frontend runs at `http://localhost:5173`
-
-## Project Structure
-
-```
-├── backend/
-│   ├── main.py                    # FastAPI server with endpoints
-│   ├── requirements.txt            # Python dependencies
-│   ├── core/
-│   │   ├── model.py              # EdgeML model inference
-│   │   ├── safety_gate.py        # Safety validation rules
-│   │   └── simulator.py          # Flight telemetry simulator
-│   ├── data/
-│   │   ├── fdr_telemetry_dataset.csv
-│   │   └── nasa_dashlink/        # NASA historical flight data
-│   └── scripts/
-│       ├── train_deep_model.py        # MLP training pipeline
-│       ├── train_baselines.py         # PCA & OneClassSVM training
-│       ├── evaluate_*.py              # Model evaluation scripts
-│       └── generate_model_performance_report.py
-│
-├── src/                           # React/TypeScript frontend
-│   ├── App.tsx
-│   └── main.tsx
-│
-├── PROJECT_DESIGN.md              # Detailed design and ML formulas
-└── README.md                      # This file
-```
-
-## Data
-
-The system uses NASA DASHlink flight data archives containing:
-- **Flight Identifiers** (File IDs like 666200402020631)
-- **High-Frequency Telemetry** (Engine parameters, control surfaces, altitude, airspeed, etc.)
-- **Structured Operational Logs** (Timestamps, flight phases, maintenance flags)
-
-Each flight record includes paired `.csv` (tabular) and `.mat` (raw sensor matrix) formats for flexibility.
-
-## Training & Evaluation
-
-### Train the Deep Learning Model (MLP)
-
-```bash
-python scripts/train_deep_model.py
-```
-
-Trains on real NASA DASHlink data with 120 epochs and early stopping.
-
-### Train Baseline Models (PCA, OneClassSVM)
-
-```bash
-python scripts/train_baselines.py
-```
-
-### Evaluate All Three Models
-
-```bash
-python scripts/evaluate_three_model_flow.py
-```
-
-### Generate Performance Report
-
-```bash
-python scripts/generate_model_performance_report.py
-```
-
-## API Usage Example
-
-```python
-import requests
-import json
-
-# Get real-time telemetry with ML analysis
-response = requests.get("http://localhost:8000/api/telemetry")
-data = response.json()
-
-print("Flight Telemetry:", data['telemetry'])
-print("ML Analysis:", data['ml_analysis'])
-print("Safety Gate Decision:", data['safety_gate'])
-```
-
-## How It Works
-
-1. **Ingestion** – Telemetry streams from NASA DASHlink or live aircraft sources
-2. **Preprocessing** – Normalization, noise reduction, feature engineering
-3. **Parallel Inference** – Three models analyze data simultaneously
-4. **Ensemble Voting** – Predictions aggregated for robust anomaly detection
-5. **Safety Validation** – Gate applies operational constraints
-6. **Real-Time Alert** – Dashboard receives decisions via WebSocket
-7. **Action** – Maintenance teams prioritize aircraft based on anomaly severity
-
-## Performance Metrics
-
-- **MLP Neural Network:** 99.05% accuracy on validation data
-- **Inference Latency:** <100ms per sample (suitable for real-time)
-- **Scalability:** Handles high-throughput telemetry streams via parallel processing
-- **False Positive Rate:** Minimized through ensemble and safety gate combination
-
-## Technologies
-
-- **Backend:** FastAPI, scikit-learn, pandas, numpy, TensorFlow/PyTorch
-- **Frontend:** React, TypeScript, Vite
-- **Data:** NASA DASHlink archives, MATLAB/CSV formats
-- **ML Models:** PCA, OneClassSVM, Multi-Layer Perceptron
-- **Communication:** RESTful API, WebSocket for real-time updates
-
-## Contributing
-
-Contributions are welcome! Please:
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/your-feature`)
-3. Commit changes with clear messages
-4. Push and submit a pull request
-
-## License
-
-This project is provided as-is for research and educational purposes.
-
-## Contact & Support
-
-For questions about the system architecture, ML models, or deployment, refer to `PROJECT_DESIGN.md` for detailed technical specifications and equations.
-
----
-
-**Last Updated:** May 2026  
-**Status:** Active Development
+Smoke-check `GET /`, `GET /api/health`, and `GET /api/telemetry?stream=production-smoke`. The dashboard must stream without console or asset failures, pause on Escape, resume from keyboard activation, and preserve valid telemetry bounds.
