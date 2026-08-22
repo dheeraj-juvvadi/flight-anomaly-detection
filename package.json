@@ -1,0 +1,9 @@
+{
+  "name": "aeronet-flight-anomaly-room",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "test": "python3 -m compileall -q backend/core api tests && python3 -m pytest -q tests",
+    "start": "python3 server.py"
+  }
+}
